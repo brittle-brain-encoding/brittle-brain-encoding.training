@@ -1,0 +1,33 @@
+# ResNet proxy training, from ppo_study conf/resnet_sub-*.yaml at bf6acb9.
+seed: 2024
+resnet_layer: layer3
+n_pca: 1000
+# Frames per ResNet-152 forward pass when making the embeddings (fixed at 1024 in
+# ppo_study; the PCA is fitted on every other frame of batches of twice this size).
+embed_batch_size: 1024
+# A repetition with fewer embeddings does not enter the PCA fit (1000 in ppo_study).
+min_pca_samples: 1000
+# run-smoke only: repetitions per split, and samples per repetition, kept for the
+# embeddings. null keeps all, as in ppo_study.
+max_runs: null
+max_samples: null
+batch_size: 500
+num_workers: 10
+save_top_k: -1
+trainer:
+  fast_dev_run: false
+  strategy: auto
+  devices: 1
+  accelerator: auto
+  max_epochs: 120
+model:
+  params:
+    n_in: 4
+    n_out: ${n_pca}
+    lr: 0.001
+    weight_decay: 0
+    lr_scheduler: CosineAnnealingLR
+    lr_scheduler_kwargs:
+      T_max: 800000
+subjects:
+  sub-06: {batch_size: 250, model: {params: {lr_scheduler_kwargs: {T_max: 3200000}}}}

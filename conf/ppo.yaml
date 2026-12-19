@@ -1,0 +1,24 @@
+# PPO training, from ppo_study conf/ppo.yaml at bf6acb9. Machine paths (device,
+# integration, spawn file, output directory) are task arguments, not config.
+seed: 1234
+device: cuda           # falls back to cpu when CUDA is not available; task --device
+lr: 1e-4
+max_episode: 8000
+num_epochs: 10
+num_local_steps: 512
+num_processes: 20       # one emulator process per training level
+save_interval: 100      # save a checkpoint every save_interval episodes
+gamma: 0.9              # discount factor for rewards
+tau: 1.                 # parameter for GAE
+beta: 0.01              # entropy coefficient
+epsilon: 0.2            # parameter for the clipped surrogate objective
+# ppo_study's conf/ppo.yaml names this `batch_size: 16`, but train_ppo.py reads
+# `n_batch` (the number of minibatches per epoch); the value is carried over.
+n_batch: 16
+# Human runs that spawn the agent: one completed repetition per training level.
+spawn_subject: sub-01
+spawn_category: almost_all
+model:
+  params:
+    n_in: 4
+    n_actions: 12

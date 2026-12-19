@@ -1,19 +1,76 @@
 {
   "assets": {
-    "papers": {
+    "algonauts": {
+      "datalad_id": "378ed761-1700-4def-b624-f38aa24986b9",
+      "declared_source": "https://github.com/courtois-neuromod/algonauts_2027.competitors.git",
+      "exists": true,
+      "git": {
+        "branch": "main",
+        "commit": "c5e387724e6368e64339fc32e8a920768bb3855e",
+        "dirty": true,
+        "remote": "git@github.com:courtois-neuromod/algonauts_2027.competitors.git",
+        "toplevel": "/home/pbellec/git/brittle-brain-encoding.training/source_data/algonauts_2027.competitors"
+      },
+      "is_symlink": false,
+      "mode": "datalad",
+      "mtime": "2026-12-19T04:15:50+00:00",
+      "path": "source_data/algonauts_2027.competitors",
+      "resolved_path": "/home/pbellec/git/brittle-brain-encoding.training/source_data/algonauts_2027.competitors",
+      "sha256": null,
+      "size_bytes": null
+    },
+    "cneuromod_all": {
+      "datalad_id": "8d29aa4a-b016-4e8e-ac87-fa9b8b8a9359",
+      "declared_source": "https://github.com/courtois-neuromod/cneuromod.all.git",
+      "exists": true,
+      "git": {
+        "branch": "main",
+        "commit": "eb665a8ecdd2bfc44217e9b6791487a2350ff70b",
+        "dirty": false,
+        "remote": "git@github.com:courtois-neuromod/cneuromod.all.git",
+        "toplevel": "/home/pbellec/git/brittle-brain-encoding.training/source_data/cneuromod.all"
+      },
+      "is_symlink": false,
+      "mode": "datalad",
+      "mtime": "2026-12-19T04:15:55+00:00",
+      "path": "source_data/cneuromod.all",
+      "resolved_path": "/home/pbellec/git/brittle-brain-encoding.training/source_data/cneuromod.all",
+      "sha256": null,
+      "size_bytes": null
+    },
+    "mario_stimuli": {
+      "datalad_id": "a872e181-72a7-401b-905d-8149f8918063",
+      "declared_source": "https://github.com/courtois-neuromod/mario.stimuli.git",
+      "exists": true,
+      "git": {
+        "branch": "main",
+        "commit": "e3ecccf76d7776733ac1a98cf997c97e97f65f66",
+        "dirty": false,
+        "remote": "git@github.com:courtois-neuromod/mario.stimuli.git",
+        "toplevel": "/home/pbellec/git/brittle-brain-encoding.training/source_data/mario.stimuli"
+      },
+      "is_symlink": false,
+      "mode": "datalad",
+      "mtime": "2026-12-19T11:50:39+00:00",
+      "path": "source_data/mario.stimuli",
+      "resolved_path": "/home/pbellec/git/brittle-brain-encoding.training/source_data/mario.stimuli",
+      "sha256": null,
+      "size_bytes": null
+    },
+    "resnet_weights": {
       "datalad_id": null,
-      "declared_source": "https://api.figshare.com/v2/file/download/9843721",
+      "declared_source": "https://download.pytorch.org/models/resnet152-f82ba261.pth",
       "exists": true,
       "git": null,
       "is_symlink": false,
       "mode": "download",
-      "mtime": "2026-08-03T02:25:41+00:00",
-      "path": "source_data/YNIMG_BrainParcellation_summary.tsv",
-      "resolved_path": "/home/pbellec/git/airoh-mini/source_data/YNIMG_BrainParcellation_summary.tsv",
-      "sha256": "6eee27eb7ef7d280aa3ae5173e1e2abbb9c06ecfd77e99d2b0d7821633da16de",
-      "size_bytes": 65443
+      "mtime": "2026-12-19T11:43:02+00:00",
+      "path": "source_data/resnet152-f82ba261.pth",
+      "resolved_path": "/home/pbellec/git/brittle-brain-encoding.training/source_data/resnet152-f82ba261.pth",
+      "sha256": null,
+      "size_bytes": 241669177
     }
   },
-  "recorded_at": "2026-08-04T14:19:06+00:00",
+  "recorded_at": "2026-12-19T12:12:58+00:00",
   "schema": "airoh/manifest/1"
 }

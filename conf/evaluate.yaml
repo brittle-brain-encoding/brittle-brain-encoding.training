@@ -1,0 +1,11 @@
+# Behaviour evaluation (evaluate_ppo.py, evaluate_imitation.py). ppo_study at
+# bf6acb9 does not include conf/ppo_eval.yaml or conf/imitation_eval.yaml, so the
+# values of n_runs, max_frames and pred_rate are unknown: they are left mandatory
+# (???) and must be set by the author before a full evaluation. run-smoke passes
+# small values.
+seed: 2024
+batch_size: 1024
+n_jobs: 4
+n_runs: ???       # free-play games per level
+max_frames: ???   # frames played per level
+pred_rate: ???    # predict a new action every pred_rate frames

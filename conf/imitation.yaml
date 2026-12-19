@@ -1,0 +1,27 @@
+# Imitation training, from ppo_study conf/imitation_model_sub-*.yaml at bf6acb9.
+seed: 2024
+batch_size: 250
+num_workers: 8
+save_top_k: -1
+val_check_interval: 500
+trainer:
+  fast_dev_run: false
+  strategy: auto
+  devices: 1
+  accelerator: auto
+  max_epochs: 2
+model:
+  params:
+    n_in: 4
+    n_actions: 6
+    lr: 0.001
+    pos_weight: null
+    weight_decay: 0
+    lr_scheduler: CosineAnnealingLR
+    lr_scheduler_kwargs:
+      T_max: 30000
+# Per-subject values that differ from the above (T_max of each subject's config).
+subjects:
+  sub-02: {model: {params: {lr_scheduler_kwargs: {T_max: 1000000}}}}
+  sub-03: {model: {params: {lr_scheduler_kwargs: {T_max: 5000}}}}
+  sub-06: {model: {params: {lr_scheduler_kwargs: {T_max: 15000}}}}

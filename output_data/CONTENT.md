@@ -1,39 +1,35 @@
-# 📁 Output Data Contents
+# Output Data
 
-Once the pipeline is run, this folder will contain the following:
+Small tables committed to git, read by the `encoding` component and the article. The large files (model inputs, checkpoints, evaluation videos) are in `work_dir` (default `work/`, gitignored); checkpoints are listed with their checksums in `checkpoints.tsv`.
 
-- `simulation_output.csv` — simulated data table with random values, written by
-  `invoke run-simulation`. Seeded, and **tracked in git**: the `airoh-paper`
-  demo article reads it from a clone of this repository that is never run.
-- `figures/figure_simulation/scatter.png` — a plot of the simulated data.
-- `figures/figure_simulation/histogram.png` — a histogram of the simulated
-  data's values.
-- `figures/panel_sizes.json` — the `{panel: (width_mm, height_mm)}` box each
-  panel is placed in inside `figure_montage.svg`, written by
-  `invoke run-figure-layout`. Read by the notebook via `airoh.figures.panel_size`
-  so each panel renders at exactly its placed size.
-- `figure_montage.svg` — hand-authored in Inkscape, the single source of truth
-  for panel layout. A pipeline **source**, not an output, despite living here:
-  its `<image>` links are relative paths that resolve from this directory. See
-  `CLAUDE.md`, "Figures: the Inkscape montage pattern".
-- `figure_montage.png` — the composed montage, rendered from `figure_montage.svg`
-  by `invoke compose-figure` via the Inkscape CLI (skipped with a warning if
-  Inkscape isn't installed).
-- `figures/summary/authors.csv` — a list of authors from papers found in a
-  spreadsheet retrieved from figshare.
-- `PROVENANCE.json` — what produced everything above: the project's git commit,
-  the environment, the input manifest it consumed, and a checksum of every
-  output file. Written by `invoke run`.
+## `repetitions.tsv`
 
-📝 Note: each notebook writes into a folder named after itself under
-`figures/` (`figures/figure_simulation/`, `figures/summary/`), not directly
-under `output_data/`. That folder doubles as the "already ran" marker
-`run-notebooks` checks, so a notebook that wrote anywhere else would re-run on
-every `invoke run`.
+One row per repetition whose video was built into the model inputs (`run-inputs`): `name`, `subject`, `session`, `run`, `level`, `rep`, `onset` and `duration` (s, from the start of the run), `n_frames`, `completed` (a `LevelCompleted` event inside it), `died` (a `PlayerDied/*` event inside it), `first_in_run`.
 
-📝 Note: csv and png files in this folder are **ignored by Git** (see
-`.gitignore`), so outputs won't be tracked by default. `figure_montage.svg` and
-`PROVENANCE.json` are the deliberate exceptions: the SVG is hand-authored
-source, not a generated output, and `PROVENANCE.json` is small and is the
-record of where the untracked results came from. It changes on every run, by
-design.
+## `splits/split_sub-XX.json`
+
+Each subject's `training`, `validation` and `test` lists of repetition names, over the 20 training levels (`run-split`). The out-of-distribution set is every repetition of `w5l1` and `w6l3`.
+
+## `spawns.tsv`
+
+The repetition whose `.bk2` spawns the PPO agent on each training level (`run-spawns`): `level`, `name`, `bk2` (path in cneuromod.all's `mario/bids`), `first_in_run`.
+
+## `ppo_loss.tsv`
+
+PPO losses averaged over the minibatches of each episode (`run-train-ppo`): `episode`, `actor_loss`, `critic_loss`, `entropy_loss`, `total_loss`.
+
+## `checkpoints.tsv`
+
+Every checkpoint in `work_dir/models/` (`run-manifest`): `model` (`ppo`, `imitation`, `resnet`, `untrained`), `subject`, `path` (relative to `models/`), `bytes`, `sha256`.
+
+## `behaviour/similarity.tsv`
+
+Similarity of model and human button presses, per checkpoint (`run-evaluate`): `model`, `subject`, `checkpoint`, `split` (`validation`, `test`, `ood`), `run` (repetition), `button`, `accuracy`, `f1`. For Imitation models the OOD rows are in `test` (decision 0006).
+
+## `behaviour/free_play.tsv`
+
+Free play on each level, per checkpoint (`run-evaluate`): `model`, `subject`, `checkpoint`, `level`, `game`, `life`, `max_x` (furthest horizontal position of the life), `died`.
+
+## `PROVENANCE.json`
+
+What produced these tables: commit, environment, inputs, checksums (written by `run`).
