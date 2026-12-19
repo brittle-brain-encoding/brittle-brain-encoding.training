@@ -1,0 +1,14 @@
+*.csv
+
+# Tracked: the paper hub's article reads this table, and its published build
+# clones this repository without running it. Small (one row per value) and
+# diffable — never widen this to all CSVs.
+!simulation_output.csv
+*.png
+
+# panel_sizes.json is fully derived from figure_montage.svg (which is
+# tracked) and regenerated on every run — no need to also track it.
+figures/panel_sizes.json
+
+# Provenance is a tracked output: it records what produced everything else.
+!PROVENANCE.json
