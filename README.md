@@ -44,16 +44,34 @@ Large files go to `work/` (gitignored); only small tables go to `output_data/`, 
 
 Every step skips when its output exists, so a repeated `invoke run` costs nothing, and **a step you just edited is still skipped**. To redo one step, run its `clean-{name}` task; `invoke run --force` cleans everything first.
 
-### On a cluster
+### On Narval
 
-Tasks run the code directly, so they run on any machine; on a SLURM cluster, wrap one step per job, for example:
+Tasks run the code directly, so they run on any machine. On Narval (Digital Research Alliance of Canada), PPO runs as one Slurm job, [`slurm/train_ppo.sbatch`](slurm/train_ppo.sbatch), on one A100. Everything lives under `$SCRATCH/brittle-brain-encoding/` and can be rebuilt: scratch is not backed up and is purged after 60 days.
+
+Compute nodes have no internet, so the fetch steps run on a login node, in a small environment in `$HOME` (`airoh[datalad]`, `invoke`, `omegaconf`, `pandas`, `h5py`; airoh and datalad from PyPI):
 
 ```bash
-export INVOKE_WORK_DIR=$SCRATCH/bbe-training INVOKE_LAZY_DIR=$SLURM_TMPDIR/lazy
-uv run invoke run-train-imitation --subject 02
+module load StdEnv/2023 python/3.12.4 git-annex/10.20231129
+cd $SCRATCH/brittle-brain-encoding/training
+invoke fetch-algonauts fetch-cneuromod fetch-stimuli
+invoke fetch-gamelogs --subject 01   # PPO reads only the events tables of sub-01
+invoke fetch-bk2
 ```
 
-Compute nodes often have no internet: run `invoke fetch` on a login node first.
+`fetch-bk2` imports `analysis.datasets`, whose `__init__` imports torch and pytorch-lightning; without them in the fetch environment, run it with that package's `__init__` bypassed (its result does not depend on them).
+
+The job's environment is rebuilt in `$SLURM_TMPDIR` at each job from [`requirements-narval.txt`](requirements-narval.txt), which records how it was made: Alliance wheelhouse wheels, a stable-retro wheel built once on a login node into `$SCRATCH/brittle-brain-encoding/wheels/`, and its departures from `uv.lock`. [`slurm/check_env.py`](slurm/check_env.py) checks the environment before the training starts. Then:
+
+```bash
+export SBATCH_ACCOUNT=def-<pi> BBE_ROOT=$SCRATCH/brittle-brain-encoding
+mkdir -p $BBE_ROOT/logs
+sbatch --output=$BBE_ROOT/logs/%x-%j.out slurm/train_ppo.sbatch
+# a short profiling run, in its own folder:
+BBE_RUN_DIR=$BBE_ROOT/runs/profile PPO_OVERRIDE='max_episode=30;save_interval=10' \
+    sbatch --output=$BBE_ROOT/logs/%x-%j.out slurm/train_ppo.sbatch
+```
+
+The run's `work/` and `output_data/` go to `$BBE_RUN_DIR` (`INVOKE_WORK_DIR`, `INVOKE_OUTPUT_DATA_DIR`), with the job's `pip freeze` and a GPU-use log (`nvidia-smi`, every 10 s). Training lines are timestamped, to time the episodes; `seff <jobid>` and `sacct -j <jobid>` give the rest. The script asks for one hour, Narval's minimum job length: give a longer run more with `sbatch --time`.
 
 ## Tasks
 
@@ -104,6 +122,8 @@ uv run invoke verify   # code, config, data and docs agree
 | `analysis/` | The code: models, PPO environment, datamodules (ported), release reader and input builder (new) |
 | `conf/` | Hyperparameters of each model and of the evaluation |
 | `tests/` | Unit tests (pytest) |
+| `slurm/` | Narval job script and environment check (see "On Narval") |
+| `requirements-narval.txt` | The Narval job's environment, frozen (not used by uv) |
 | `notebooks/` | Jupyter notebooks for figures (none yet) |
 | `source_data/` | Fetched datasets: see [`source_data/CONTENT.md`](source_data/CONTENT.md) |
 | `output_data/` | Committed tables: see [`output_data/CONTENT.md`](output_data/CONTENT.md) |
