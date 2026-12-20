@@ -5,7 +5,11 @@ config comes from conf/ppo.yaml (`analysis.config.load`), and the paths are give
 by the `run-train-ppo` task. `levels` restricts the environments (run-smoke).
 Checkpoints are written every `save_interval` episodes, from `save_interval` on,
 to `out_dir/checkpoints/ppo_mario_ep-<N>.pt`, with the latest also copied to
-`out_dir/ppo_mario.pt`; losses go to `out_dir/loss_log.csv`.
+`out_dir/ppo_mario.pt`; losses go to `out_dir/loss_log.csv`. `ep-<N>` holds the
+weights after N episodes of updates. ppo_study saved only at the start of an
+episode, so the last `max_episode % save_interval` episodes (or `save_interval`,
+when it divides `max_episode`) were never saved: the final weights are now also
+written, as `ppo_mario_ep-<max_episode>.pt`. The training itself is unchanged.
 """
 
 import csv
@@ -167,6 +171,12 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
                 )
         print("Episode: {}. Total loss: {}".format(curr_episode, total_loss))
 
+    # Final weights, after the last episode (not saved by ppo_study)
+    torch.save(
+        model.state_dict(),
+        out_dir / f"checkpoints/ppo_mario_ep-{cfg.max_episode}.pt",
+    )
+    torch.save(model.state_dict(), out_dir / "ppo_mario.pt")
     envs.close()
     loss_log_file.close()
 
