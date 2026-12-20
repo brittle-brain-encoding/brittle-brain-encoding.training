@@ -10,9 +10,16 @@ weights after N episodes of updates. ppo_study saved only at the start of an
 episode, so the last `max_episode % save_interval` episodes (or `save_interval`,
 when it divides `max_episode`) were never saved: the final weights are now also
 written, as `ppo_mario_ep-<max_episode>.pt`. The training itself is unchanged.
+
+Each episode is timed (wall clock, `time.perf_counter`, no effect on the random
+stream) into `out_dir/timing_log.csv`: `rollout_s` (collecting the rollout),
+`policy_s` and `env_wait_s` (its two parts: the model's forward pass and sampling,
+synchronized by `action.cpu()`, and the wait for the emulators' replies) and
+`update_s` (GAE and the PPO epochs).
 """
 
 import csv
+import time
 from pathlib import Path
 
 import h5py
@@ -50,6 +57,12 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
         ],
     )
     loss_log_writer.writeheader()
+    timing_log_file = open(out_dir / "timing_log.csv", "w", newline="")
+    timing_log_writer = csv.DictWriter(
+        timing_log_file,
+        fieldnames=["episode", "rollout_s", "policy_s", "env_wait_s", "update_s"],
+    )
+    timing_log_writer.writeheader()
     player_actions_h5 = h5py.File(spawns_path, "r")
     player_actions_dict = {
         lvl: player_actions_h5[lvl][:]
@@ -79,8 +92,12 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
         states = []
         rewards = []
         dones = []
+        policy_s = 0.0
+        env_wait_s = 0.0
+        rollout_start = time.perf_counter()
         # Collect rollouts
         for _ in range(cfg.num_local_steps):
+            step_start = time.perf_counter()
             states.append(curr_states)
             logits, value = model(curr_states)
             values.append(value.squeeze())
@@ -90,14 +107,18 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
             actions.append(action)
             old_log_policy = old_m.log_prob(action)
             old_log_policies.append(old_log_policy)
+            action_cpu = action.cpu()
+            sent_at = time.perf_counter()
+            policy_s += sent_at - step_start
             [
                 agent_conn.send(("step", act))
-                for agent_conn, act in zip(envs.agent_conns, action.cpu())
+                for agent_conn, act in zip(envs.agent_conns, action_cpu)
             ]
 
             state, reward, done, info = zip(
                 *[agent_conn.recv() for agent_conn in envs.agent_conns]
             )
+            env_wait_s += time.perf_counter() - sent_at
             state = torch.from_numpy(np.stack(state, 0)).to(device)
             reward = torch.tensor(reward, device=device, dtype=torch.float)
             done = torch.tensor(done, device=device, dtype=torch.float)
@@ -105,6 +126,7 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
             dones.append(done)
             curr_states = state
 
+        update_start = time.perf_counter()
         _, next_value = model(curr_states)
         next_value = next_value.squeeze()
         old_log_policies = torch.cat(old_log_policies).detach()
@@ -169,6 +191,17 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
                         "total_loss": total_loss.item(),
                     }
                 )
+        update_end = time.perf_counter()
+        timing_log_writer.writerow(
+            {
+                "episode": curr_episode,
+                "rollout_s": update_start - rollout_start,
+                "policy_s": policy_s,
+                "env_wait_s": env_wait_s,
+                "update_s": update_end - update_start,
+            }
+        )
+        timing_log_file.flush()
         print("Episode: {}. Total loss: {}".format(curr_episode, total_loss))
 
     # Final weights, after the last episode (not saved by ppo_study)
@@ -179,4 +212,5 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
     torch.save(model.state_dict(), out_dir / "ppo_mario.pt")
     envs.close()
     loss_log_file.close()
+    timing_log_file.close()
 

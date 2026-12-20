@@ -18,9 +18,11 @@
 # The environment is rebuilt in $SLURM_TMPDIR at each job, from the Alliance
 # wheelhouse and requirements-narval.txt (the Alliance asks not to keep virtual
 # environments on scratch). GPU use is logged every 10 s next to the run (cuda only).
+# 24 cores: the 20 emulator processes plus the trainer. Each episode's time split
+# (rollout, policy, emulator wait, update) goes to work/models/ppo/timing_log.csv.
 #SBATCH --job-name=bbe-ppo
 #SBATCH --gpus=a100:1
-#SBATCH --cpus-per-task=12
+#SBATCH --cpus-per-task=24
 #SBATCH --mem=32G
 #SBATCH --time=1:00:00
 
