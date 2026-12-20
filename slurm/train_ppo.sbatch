@@ -19,7 +19,8 @@
 # wheelhouse and requirements-narval.txt (the Alliance asks not to keep virtual
 # environments on scratch). GPU use is logged every 10 s next to the run (cuda only).
 # 24 cores: the 20 emulator processes plus the trainer. Each episode's time split
-# (rollout, policy, emulator wait, update) goes to work/models/ppo/timing_log.csv.
+# (rollout, policy, emulator wait, update) goes to work/models/ppo/timing_log.csv,
+# with its steps, emulator frames and resets; env_log.csv has them per environment.
 #SBATCH --job-name=bbe-ppo
 #SBATCH --gpus=a100:1
 #SBATCH --cpus-per-task=24

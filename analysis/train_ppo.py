@@ -16,6 +16,19 @@ stream) into `out_dir/timing_log.csv`: `rollout_s` (collecting the rollout),
 `policy_s` and `env_wait_s` (its two parts: the model's forward pass and sampling,
 synchronized by `action.cpu()`, and the wait for the emulators' replies) and
 `update_s` (GAE and the PPO epochs).
+
+After each episode's update, each emulator worker is asked for its counters (the
+"stats" request, outside the clocks above; no effect on the random streams or the
+outputs). `out_dir/env_log.csv` has one row per environment and episode: `steps`
+(agent steps), `step_frames` (emulator frames run by those steps, 4 per step unless a
+game ended), `resets`, `reset_frames` (spawn presses replayed by the resets), `busy_s`
+(the worker's own time serving the trainer's requests) and `reset_s` (its part spent
+in resets). `timing_log.csv` adds their sums over environments: `steps`,
+`emulator_frames` (step and reset frames), `resets`, `reset_frames`, and
+`env_busy_mean_s` (mean of `busy_s`) and `env_reset_sum_s` (sum of `reset_s`). The
+first resets, before episode 0, are not counted. If `env_wait_s` is much larger than
+`env_busy_mean_s`, the workers spend the wait on each other; if `env_reset_sum_s` is
+close to `env_wait_s`, resets take it.
 """
 
 import csv
@@ -60,9 +73,16 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
     timing_log_file = open(out_dir / "timing_log.csv", "w", newline="")
     timing_log_writer = csv.DictWriter(
         timing_log_file,
-        fieldnames=["episode", "rollout_s", "policy_s", "env_wait_s", "update_s"],
+        fieldnames=["episode", "rollout_s", "policy_s", "env_wait_s", "update_s",
+                    "steps", "emulator_frames", "resets", "reset_frames",
+                    "env_busy_mean_s", "env_reset_sum_s"],
     )
     timing_log_writer.writeheader()
+    env_log_fields = ["steps", "step_frames", "resets", "reset_frames", "busy_s", "reset_s"]
+    env_log_file = open(out_dir / "env_log.csv", "w", newline="")
+    env_log_writer = csv.DictWriter(env_log_file,
+                                    fieldnames=["episode", "level", *env_log_fields])
+    env_log_writer.writeheader()
     player_actions_h5 = h5py.File(spawns_path, "r")
     player_actions_dict = {
         lvl: player_actions_h5[lvl][:]
@@ -78,6 +98,7 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
     [agent_conn.send(("reset", None)) for agent_conn in envs.agent_conns]
     curr_states = [agent_conn.recv() for agent_conn in envs.agent_conns]
     curr_states = torch.from_numpy(np.stack(curr_states, 0)).to(device)
+    env_stats(envs)  # drop the first resets: episode 0 counts only its own
     for curr_episode in range(cfg.max_episode):
         # Checkpointing
         if curr_episode % cfg.save_interval == 0 and curr_episode > 0:
@@ -192,6 +213,11 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
                     }
                 )
         update_end = time.perf_counter()
+        stats = env_stats(envs)
+        for level, row in zip(player_actions_dict, stats):
+            env_log_writer.writerow({"episode": curr_episode, "level": level,
+                                     **{k: row[k] for k in env_log_fields}})
+        env_log_file.flush()
         timing_log_writer.writerow(
             {
                 "episode": curr_episode,
@@ -199,6 +225,12 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
                 "policy_s": policy_s,
                 "env_wait_s": env_wait_s,
                 "update_s": update_end - update_start,
+                "steps": sum(r["steps"] for r in stats),
+                "emulator_frames": sum(r["step_frames"] + r["reset_frames"] for r in stats),
+                "resets": sum(r["resets"] for r in stats),
+                "reset_frames": sum(r["reset_frames"] for r in stats),
+                "env_busy_mean_s": sum(r["busy_s"] for r in stats) / len(stats),
+                "env_reset_sum_s": sum(r["reset_s"] for r in stats),
             }
         )
         timing_log_file.flush()
@@ -213,4 +245,12 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
     envs.close()
     loss_log_file.close()
     timing_log_file.close()
+    env_log_file.close()
+
+
+def env_stats(envs):
+    """Each worker's counters since the last call (`CustomWrapper.pop_stats`, plus
+    `busy_s`), in the order of the environments."""
+    [agent_conn.send(("stats", None)) for agent_conn in envs.agent_conns]
+    return [agent_conn.recv() for agent_conn in envs.agent_conns]
 

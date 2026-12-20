@@ -2,7 +2,8 @@
 
 `CustomWrapper` now keeps each frame after `gray_frame` instead of the raw RGB frame.
 These tests rebuild ppo_study's raw stack beside it and check that ppo_study's
-`preprocess_frames` (analysis/ppo/preprocess.py, unchanged) gives equal arrays.
+`preprocess_frames` (analysis/ppo/preprocess.py, unchanged) gives equal arrays. The
+profiling counters (`CustomWrapper.pop_stats`) count what was run, and change nothing.
 """
 
 from collections import deque
@@ -36,6 +37,7 @@ class _Recorder:
     def __init__(self, env):
         self.env = env
         self.raw = deque(maxlen=16)
+        self.frames = 0  # emulator frames run
 
     def reset(self):
         obs, info = self.env.reset()
@@ -44,6 +46,7 @@ class _Recorder:
 
     def step(self, action):
         out = self.env.step(action)
+        self.frames += 1
         self.raw.append(out[0].copy())
         return out
 
@@ -68,5 +71,93 @@ def test_wrapper_matches_ppo_study_on_a_replay():
                 obs, *_ = env.step(int(rng.integers(12)))
             assert np.array_equal(np.array(obs),
                                   np.array(ppo_study_preprocess_frames(recorder.raw, 4, 4)))
+    finally:
+        emulator.close()
+
+
+class _FakeEmulator:
+    """A stand-in for stable-retro: random frames, a game that ends at given frames."""
+
+    def __init__(self, end_at):
+        self.rng = np.random.default_rng(1)
+        self.end_at = set(end_at)
+        self.frames = 0  # emulator frames run, by `step`
+        self.resets = 0
+
+    def _frame(self):
+        return self.rng.integers(0, 256, size=(224, 240, 3), dtype=np.uint8)
+
+    def reset(self):
+        self.resets += 1
+        return self._frame(), {}
+
+    def step(self, action):
+        self.frames += 1
+        info = {"time": 400, "player_x_posHi": 0, "player_x_posLo": self.frames % 256,
+                "lives": 2, "score": 0}
+        return self._frame(), 0.0, self.frames in self.end_at, False, info
+
+
+def test_counters_follow_steps_and_resets():
+    spawn_presses = np.zeros((60, 9), dtype=bool)
+    emulator = _FakeEmulator(end_at=[])
+    env = CustomWrapper(emulator, spawn_presses)
+    expected = np.random.default_rng(2024)  # the wrapper's own stream of replay lengths
+    env.reset()
+    first = int(expected.integers(48))
+    stats = env.pop_stats()
+    assert stats.pop("reset_s") > 0
+    assert stats == {"steps": 0, "step_frames": 0, "resets": 1, "reset_frames": first}
+    assert env.pop_stats() == {"steps": 0, "step_frames": 0, "resets": 0,
+                               "reset_frames": 0, "reset_s": 0.0}
+    # the game ends on the 2nd frame of the 3rd step, which resets before its 3rd frame
+    emulator.end_at = {emulator.frames + 10}
+    for _ in range(5):
+        env.step(1)
+    second = int(expected.integers(48))
+    stats = env.pop_stats()
+    assert stats["steps"] == 5
+    assert stats["step_frames"] == 4 * 4 + 2
+    assert stats["resets"] == 1
+    assert stats["reset_frames"] == second
+    assert stats["reset_s"] > 0
+    assert emulator.frames == first + 18 + second
+    assert emulator.resets == 2
+
+
+def test_counters_on_a_replay_leave_observations_unchanged():
+    if not (STIMULI / "SuperMarioBros-Nes" / "rom.nes").is_file():
+        pytest.skip("needs fetched data: run `invoke fetch-stimuli` first")
+    import retro
+
+    retro.data.Integrations.add_custom_path(str(STIMULI.resolve()))
+    emulator = retro.make("SuperMarioBros-Nes", inttype=retro.data.Integrations.CUSTOM_ONLY,
+                          state="Level1-1", render_mode=None)
+    rng = np.random.default_rng(0)
+    spawn_presses = rng.integers(0, 2, size=(60, 9)).astype(bool)
+    recorder = _Recorder(emulator)
+    env = CustomWrapper(recorder, spawn_presses)
+    expected = np.random.default_rng(2024)
+    n_steps = n_resets = replayed = 0
+    try:
+        for step in range(300):
+            if step % 100 == 0:
+                obs = env.reset()
+                n_resets += 1
+                replayed += int(expected.integers(48))
+            else:
+                obs, _, done, _ = env.step(int(rng.integers(12)))
+                n_steps += 1
+                if done:
+                    n_resets += 1
+                    replayed += int(expected.integers(48))
+            assert np.array_equal(np.array(obs),
+                                  np.array(ppo_study_preprocess_frames(recorder.raw, 4, 4)))
+        stats = env.pop_stats()
+        assert stats["steps"] == n_steps
+        assert stats["resets"] == n_resets
+        assert stats["reset_frames"] == replayed
+        assert stats["step_frames"] <= 4 * n_steps
+        assert stats["step_frames"] + stats["reset_frames"] == recorder.frames
     finally:
         emulator.close()

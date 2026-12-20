@@ -1,3 +1,4 @@
+import time
 from collections import deque
 
 import cv2
@@ -107,13 +108,37 @@ class CustomWrapper:
         self.last_x = 0
         self.last_time = None
         self.rng = np.random.default_rng(seed=seed)
+        self._zero_stats()
+
+    def _zero_stats(self):
+        # Added (profiling the rollouts): counters and clocks only, no effect on the
+        # random stream or the observations.
+        self.steps = 0  # calls to `step`
+        self.step_frames = 0  # emulator frames run by `step`
+        self.resets = 0  # calls to `reset`, including those made by `step`
+        self.reset_frames = 0  # spawn presses replayed by `reset`
+        self.reset_s = 0.0  # time spent in `reset`
+
+    def pop_stats(self):
+        """The counters since the last call, then zero them."""
+        stats = {
+            "steps": self.steps,
+            "step_frames": self.step_frames,
+            "resets": self.resets,
+            "reset_frames": self.reset_frames,
+            "reset_s": self.reset_s,
+        }
+        self._zero_stats()
+        return stats
 
     def step(self, action):
+        self.steps += 1
         action = complex_movement_to_button_presses(action)
         action = add_unused_buttons(list(action))
         total_reward = 0
         for _ in range(self.downsample):
             obs, reward, term, trunc, info = self.env.step(action)
+            self.step_frames += 1
             self.frame_stack.append(gray_frame(obs))
             done = term or trunc
             reward = 0
@@ -150,6 +175,7 @@ class CustomWrapper:
         return obs, total_reward / 10.0, done, info
 
     def reset(self):
+        start = time.perf_counter()
         n_actions = self.rng.integers(int(0.8 * len(self.player_actions)))
         self.curr_lives = 2
         self.curr_score = 0
@@ -162,7 +188,11 @@ class CustomWrapper:
         for i in range(n_actions):
             obs, rew, term, trunc, info = self.env.step(self.player_actions[i])
             self.frame_stack.append(gray_frame(obs))
-        return stack_gray_frames(self.frame_stack, self.n_frame, self.downsample)
+        obs = stack_gray_frames(self.frame_stack, self.n_frame, self.downsample)
+        self.resets += 1
+        self.reset_frames += int(n_actions)
+        self.reset_s += time.perf_counter() - start
+        return obs
 
 
 class MultipleEnvironments:
@@ -206,11 +236,21 @@ class MultipleEnvironments:
         cv2.setNumThreads(1)
         torch.set_num_threads(1)
         env = create_train_env(*self.env_args[index])
+        # Added (profiling the rollouts): `busy_s` is the worker's own time serving
+        # "step" and "reset", from the request received to the reply sent; "stats"
+        # replies with it and the wrapper's counters, then zeroes them.
+        busy_s = 0.0
         while True:
             request, action = self.env_conns[index].recv()
+            start = time.perf_counter()
             if request == "step":
                 self.env_conns[index].send(env.step(action))
             elif request == "reset":
                 self.env_conns[index].send(env.reset())
+            elif request == "stats":
+                self.env_conns[index].send({**env.pop_stats(), "busy_s": busy_s})
+                busy_s = 0.0
+                continue
             else:
                 raise NotImplementedError
+            busy_s += time.perf_counter() - start

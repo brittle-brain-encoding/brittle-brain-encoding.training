@@ -46,7 +46,7 @@ Every step skips when its output exists, so a repeated `invoke run` costs nothin
 
 ### On Narval
 
-Tasks run the code directly, so they run on any machine. On Narval (Digital Research Alliance of Canada), PPO runs as one Slurm job, [`slurm/train_ppo.sbatch`](slurm/train_ppo.sbatch), on one A100 (24 cores: 20 emulator processes and the trainer; each episode is timed into `work/models/ppo/timing_log.csv`), or on a CPU node without a GPU with [`slurm/train_ppo_cpu.sbatch`](slurm/train_ppo_cpu.sbatch) (`PPO_DEVICE=cpu`, 24 cores). Everything lives under `$SCRATCH/brittle-brain-encoding/` and can be rebuilt: scratch is not backed up and is purged after 60 days.
+Tasks run the code directly, so they run on any machine. On Narval (Digital Research Alliance of Canada), PPO runs as one Slurm job, [`slurm/train_ppo.sbatch`](slurm/train_ppo.sbatch), on one A100 (24 cores: 20 emulator processes and the trainer; each episode is timed into `work/models/ppo/timing_log.csv`, with its agent steps, emulator frames and resets, and `env_log.csv` gives the same per environment), or on a CPU node without a GPU with [`slurm/train_ppo_cpu.sbatch`](slurm/train_ppo_cpu.sbatch) (`PPO_DEVICE=cpu`, 24 cores). Everything lives under `$SCRATCH/brittle-brain-encoding/` and can be rebuilt: scratch is not backed up and is purged after 60 days.
 
 Compute nodes have no internet, so the fetch steps run on a login node, in a small environment in `$HOME` (`airoh[datalad]`, `invoke`, `omegaconf`, `pandas`, `h5py`; airoh and datalad from PyPI):
 
