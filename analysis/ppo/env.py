@@ -3,6 +3,7 @@ from collections import deque
 import cv2
 import numpy as np
 import retro
+import torch
 import torch.multiprocessing as mp
 
 from analysis.ppo.emulation import add_unused_buttons
@@ -188,6 +189,10 @@ class MultipleEnvironments:
 
     def run(self, index):
         self.agent_conns[index].close()
+        # Added (issue #1): one thread per worker, so the 20 workers do not compete
+        # with each other and with the trainer for the cores.
+        cv2.setNumThreads(1)
+        torch.set_num_threads(1)
         env = create_train_env(*self.env_args[index])
         while True:
             request, action = self.env_conns[index].recv()
