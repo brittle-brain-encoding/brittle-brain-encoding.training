@@ -29,7 +29,7 @@ Respond as Uncle Airoh: patient, warm, and wise. Assume the user may be new to c
 uv sync
 ```
 
-`retrowrapper` is vendored in `analysis/ppo/retrowrapper.py` (MIT, one fix noted in its docstring): the PyPI package declares the abandoned `gym-retro`, which no longer builds, and reads `reward_range`, which gymnasium 1.x environments no longer have. The code imports `retro` (deprecated alias of `stable_retro`, still shipped by stable-retro 1.x).
+`retrowrapper` is vendored in `analysis/ppo/retrowrapper.py` (MIT, one fix noted in its docstring), for the evaluation only (`analysis/ppo/emulation.py`): PPO training builds each emulator inside its `MultipleEnvironments` worker instead (issue #1), and `tests/test_env.py` checks its observations against ppo_study's. Why vendored: the PyPI package declares the abandoned `gym-retro`, which no longer builds, and reads `reward_range`, which gymnasium 1.x environments no longer have. The code imports `retro` (deprecated alias of `stable_retro`, still shipped by stable-retro 1.x).
 
 ## Common Commands
 

@@ -5,7 +5,6 @@ import numpy as np
 import retro
 import torch.multiprocessing as mp
 
-from analysis.ppo import retrowrapper
 from analysis.ppo.emulation import add_unused_buttons
 
 
@@ -62,10 +61,17 @@ def preprocess_frames(frame_list, n_frame, downsample):
 
 
 def create_train_env(level, int_path, player_actions):
+    """One training environment, its emulator in the calling process.
+
+    stable-retro allows one emulator per process. ppo_study ran each one in an extra
+    subprocess through `retrowrapper`, which pickled every frame back through a queue;
+    `MultipleEnvironments` now calls this inside each worker instead, so the worker
+    is the emulator's only process. Same emulator, wrapper and random streams.
+    """
     world = level[1]
     stage = level[3]
-    retro.data.Integrations.add_custom_path(int_path)
-    env = retrowrapper.RetroWrapper(
+    retro.data.Integrations.add_custom_path(str(int_path))
+    env = retro.make(
         "SuperMarioBros-Nes",
         inttype=retro.data.Integrations.CUSTOM_ONLY,
         state=f"Level{world}-{stage}",
@@ -155,14 +161,17 @@ class MultipleEnvironments:
         self.agent_conns, self.env_conns = zip(
             *[mp.Pipe() for _ in range(len(player_actions_dict))]
         )
-        self.envs = [
-            create_train_env(lvl, int_path, player_actions)
+        # Changed (issue #1): ppo_study built the environments here and forked them,
+        # each emulator in a `retrowrapper` subprocess. Each worker now builds its own
+        # in `run`, so the parent holds no emulator.
+        self.env_args = [
+            (lvl, int_path, player_actions)
             for lvl, player_actions in player_actions_dict.items()
         ]
         self.num_states = 4  # self.envs[0].observation_space.shape[0]
         self.num_actions = 12
         self.processes = []
-        for index in range(len(self.envs)):
+        for index in range(len(self.env_args)):
             # daemon (added): the process dies with the trainer, so a crash or the
             # end of training does not leave the trainer waiting on it forever.
             process = mp.Process(target=self.run, args=(index,), daemon=True)
@@ -179,11 +188,12 @@ class MultipleEnvironments:
 
     def run(self, index):
         self.agent_conns[index].close()
+        env = create_train_env(*self.env_args[index])
         while True:
             request, action = self.env_conns[index].recv()
             if request == "step":
-                self.env_conns[index].send(self.envs[index].step(action))
+                self.env_conns[index].send(env.step(action))
             elif request == "reset":
-                self.env_conns[index].send(self.envs[index].reset())
+                self.env_conns[index].send(env.reset())
             else:
                 raise NotImplementedError
