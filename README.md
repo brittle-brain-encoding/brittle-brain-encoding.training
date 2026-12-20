@@ -46,7 +46,7 @@ Every step skips when its output exists, so a repeated `invoke run` costs nothin
 
 ### On Narval
 
-Tasks run the code directly, so they run on any machine. On Narval (Digital Research Alliance of Canada), PPO runs as one Slurm job, [`slurm/train_ppo.sbatch`](slurm/train_ppo.sbatch), on one A100. Everything lives under `$SCRATCH/brittle-brain-encoding/` and can be rebuilt: scratch is not backed up and is purged after 60 days.
+Tasks run the code directly, so they run on any machine. On Narval (Digital Research Alliance of Canada), PPO runs as one Slurm job, [`slurm/train_ppo.sbatch`](slurm/train_ppo.sbatch), on one A100, or on a CPU node without a GPU with [`slurm/train_ppo_cpu.sbatch`](slurm/train_ppo_cpu.sbatch) (`PPO_DEVICE=cpu`, 24 cores). Everything lives under `$SCRATCH/brittle-brain-encoding/` and can be rebuilt: scratch is not backed up and is purged after 60 days.
 
 Compute nodes have no internet, so the fetch steps run on a login node, in a small environment in `$HOME` (`airoh[datalad]`, `invoke`, `omegaconf`, `pandas`, `h5py`; airoh and datalad from PyPI):
 
@@ -69,9 +69,12 @@ sbatch --output=$BBE_ROOT/logs/%x-%j.out slurm/train_ppo.sbatch
 # a short profiling run, in its own folder:
 BBE_RUN_DIR=$BBE_ROOT/runs/profile PPO_OVERRIDE='max_episode=30;save_interval=10' \
     sbatch --output=$BBE_ROOT/logs/%x-%j.out slurm/train_ppo.sbatch
+# the same, on CPU only:
+BBE_RUN_DIR=$BBE_ROOT/runs/profile-cpu PPO_OVERRIDE='max_episode=30;save_interval=10' \
+    sbatch --output=$BBE_ROOT/logs/%x-%j.out slurm/train_ppo_cpu.sbatch
 ```
 
-The run's `work/` and `output_data/` go to `$BBE_RUN_DIR` (`INVOKE_WORK_DIR`, `INVOKE_OUTPUT_DATA_DIR`), with the job's `pip freeze` and a GPU-use log (`nvidia-smi`, every 10 s). Training lines are timestamped, to time the episodes; `seff <jobid>` and `sacct -j <jobid>` give the rest. The script asks for one hour, Narval's minimum job length: give a longer run more with `sbatch --time`.
+The run's `work/` and `output_data/` go to `$BBE_RUN_DIR` (`INVOKE_WORK_DIR`, `INVOKE_OUTPUT_DATA_DIR`), with the job's `pip freeze` and, on a GPU, a GPU-use log (`nvidia-smi`, every 10 s). Training lines are timestamped, to time the episodes; `seff <jobid>` and `sacct -j <jobid>` give the rest. The script asks for one hour, Narval's minimum job length: give a longer run more with `sbatch --time`.
 
 ## Tasks
 
@@ -122,7 +125,7 @@ uv run invoke verify   # code, config, data and docs agree
 | `analysis/` | The code: models, PPO environment, datamodules (ported), release reader and input builder (new) |
 | `conf/` | Hyperparameters of each model and of the evaluation |
 | `tests/` | Unit tests (pytest) |
-| `slurm/` | Narval job script and environment check (see "On Narval") |
+| `slurm/` | Narval job scripts (GPU and CPU) and environment check (see "On Narval") |
 | `requirements-narval.txt` | The Narval job's environment, frozen (not used by uv) |
 | `notebooks/` | Jupyter notebooks for figures (none yet) |
 | `source_data/` | Fetched datasets: see [`source_data/CONTENT.md`](source_data/CONTENT.md) |
