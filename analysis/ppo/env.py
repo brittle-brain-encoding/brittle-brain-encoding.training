@@ -43,15 +43,14 @@ def complex_movement_to_button_presses(action):
     return buttons
 
 
-def preprocess_frames(frame_list, n_frame, downsample):
-    """Prepprocess the raw frames for the PPO.
-    The max of the two last frames is kept for every 'dowsample' frames.
-    The frames are resized to 84x84, grayscaled,
-    and rescaled to floats in the range [0,1].
-    """
-    frame_list = [cv2.cvtColor(f, cv2.COLOR_RGB2GRAY) for f in frame_list]
-    frame_list = [cv2.resize(f, (84, 84)) for f in frame_list]
-    frame_list = np.array(frame_list, dtype=np.float32) / 255.0
+def gray_frame(frame):
+    """uint8 84x84: one raw RGB frame grayscaled, then resized (ppo_study's first two steps)."""
+    return cv2.resize(cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY), (84, 84))
+
+
+def stack_gray_frames(gray_list, n_frame, downsample):
+    """The rest of `preprocess_frames`, on frames already passed through `gray_frame`."""
+    frame_list = np.array(gray_list, dtype=np.float32) / 255.0
     out_frames = []
     for i in range(n_frame - 1, -1, -1):
         frame = np.stack(
@@ -59,6 +58,15 @@ def preprocess_frames(frame_list, n_frame, downsample):
         ).max(axis=0)
         out_frames.append(frame)
     return out_frames
+
+
+def preprocess_frames(frame_list, n_frame, downsample):
+    """Prepprocess the raw frames for the PPO.
+    The max of the two last frames is kept for every 'dowsample' frames.
+    The frames are resized to 84x84, grayscaled,
+    and rescaled to floats in the range [0,1].
+    """
+    return stack_gray_frames([gray_frame(f) for f in frame_list], n_frame, downsample)
 
 
 def create_train_env(level, int_path, player_actions):
@@ -90,6 +98,9 @@ class CustomWrapper:
         self.n_frame = n_frame
         self.player_actions = player_actions
         self.downsample = downsample
+        # Changed (issue #1): the stack holds each frame after `gray_frame`, so a step
+        # converts its 4 new frames instead of all 16. Same values as ppo_study
+        # (tests/test_env.py).
         self.frame_stack = deque([], maxlen=n_frame * downsample)
         self.curr_score = 0.0
         self.curr_lives = 2
@@ -103,7 +114,7 @@ class CustomWrapper:
         total_reward = 0
         for _ in range(self.downsample):
             obs, reward, term, trunc, info = self.env.step(action)
-            self.frame_stack.append(obs.copy())
+            self.frame_stack.append(gray_frame(obs))
             done = term or trunc
             reward = 0
             # time penalty
@@ -135,7 +146,7 @@ class CustomWrapper:
                 obs = self.reset()
                 return obs, total_reward / 10.0, done, info
             total_reward += reward
-        obs = preprocess_frames(self.frame_stack, self.n_frame, self.downsample)
+        obs = stack_gray_frames(self.frame_stack, self.n_frame, self.downsample)
         return obs, total_reward / 10.0, done, info
 
     def reset(self):
@@ -145,12 +156,13 @@ class CustomWrapper:
         self.last_x = 0
         self.last_time = None
         obs, _ = self.env.reset()
+        gray = gray_frame(obs)
         for _ in range(self.n_frame * self.downsample):
-            self.frame_stack.append(obs.copy())
+            self.frame_stack.append(gray)
         for i in range(n_actions):
             obs, rew, term, trunc, info = self.env.step(self.player_actions[i])
-            self.frame_stack.append(obs)
-        return preprocess_frames(self.frame_stack, self.n_frame, self.downsample)
+            self.frame_stack.append(gray_frame(obs))
+        return stack_gray_frames(self.frame_stack, self.n_frame, self.downsample)
 
 
 class MultipleEnvironments:
