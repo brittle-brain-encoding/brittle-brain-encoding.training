@@ -392,21 +392,28 @@ def run_train_ppo(c, device="cuda", override=None, level=None, smoke=False):
     """
     Train the PPO agent (conf/ppo.yaml); checkpoints in work/models/ppo/.
 
-    Skipped when work/models/ppo/loss_log.csv exists. Summarizes the losses per
-    episode into output_data/ppo_loss.tsv.
+    A stopped run continues from its resume state (work/models/ppo/ppo_resume.pt,
+    saved with each checkpoint) when the same command is run again; one stopped
+    before its first save starts over. Skipped when that state has reached
+    `max_episode`; a larger `max_episode` extends a finished run. Summarizes the
+    losses per episode into output_data/ppo_loss.tsv.
     """
     from analysis.config import load
+    from analysis.ppo.resume import RESUME_NAME, resume_episode
     from analysis.summaries import ppo_loss
     from analysis.train_ppo import train
 
     dirs = _dirs(c, smoke)
     out = dirs["models"] / "ppo"
-    if (out / "loss_log.csv").is_file():
-        print("🫧 Skipping PPO training (loss_log.csv exists)")
+    cfg = load("ppo", overrides=(_overrides(override) or []) + [f"device={device}"])
+    done = resume_episode(out)
+    if done is not None and done >= cfg.max_episode:
+        print(f"🫧 Skipping PPO training ({RESUME_NAME} is at episode {done})")
+        if not (dirs["out"] / "ppo_loss.tsv").is_file():
+            ppo_loss(out / "loss_log.csv", dirs["out"] / "ppo_loss.tsv")
         return
     _require(dirs["spawns"], "run `invoke run-spawns` first.")
     _require(_stimuli(c) / "SuperMarioBros-Nes" / "rom.nes", "run `invoke fetch-stimuli`.")
-    cfg = load("ppo", overrides=(_overrides(override) or []) + [f"device={device}"])
     train(cfg, dirs["spawns"], _stimuli(c), out, levels=_labels(level, ""))
     ppo_loss(out / "loss_log.csv", dirs["out"] / "ppo_loss.tsv")
 
@@ -596,10 +603,10 @@ def run_smoke(c):
     """
     Smoke test: every step on one session of one subject, on CPU.
 
-    Fetches one session (strictly), then trains three PPO episodes on two levels, a
-    few batches of Imitation and ResNet proxy, and evaluates on two levels. All
-    outputs go to work/smoke/, never to the real folders; it starts from scratch
-    each time.
+    Fetches one session (strictly), then trains three PPO episodes on two levels
+    and resumes them for a fourth, a few batches of Imitation and ResNet proxy, and
+    evaluates on two levels. All outputs go to work/smoke/, never to the real
+    folders; it starts from scratch each time.
     """
     import shutil
 
@@ -615,9 +622,12 @@ def run_smoke(c):
     run_inputs(c, subject=sub, session=ses, smoke=True)
     run_split(c, subject=sub, smoke=True)
     run_spawns(c, level=lvl, smoke=True)
+    ppo_override = "save_interval=1;num_local_steps=16;num_epochs=1;num_processes=2;n_batch=2"
     run_train_ppo(c, device="cpu", level=lvl, smoke=True,
-                  override="max_episode=3;save_interval=1;num_local_steps=16;num_epochs=1;"
-                           "num_processes=2;n_batch=2")
+                  override=f"{ppo_override};max_episode=3")
+    # the same run extended by one episode: resumes from its state, real emulator
+    run_train_ppo(c, device="cpu", level=lvl, smoke=True,
+                  override=f"{ppo_override};max_episode=4")
     run_train_imitation(c, subject=sub, smoke=True,
                         override="trainer.max_epochs=1;trainer.limit_train_batches=4;"
                                  "trainer.limit_val_batches=2;batch_size=32;num_workers=0;"

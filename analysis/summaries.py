@@ -25,10 +25,17 @@ def _sha256(path, chunk=1 << 20):
 
 
 def checkpoint_manifest(models_dir, out_path):
-    """One row per checkpoint under models_dir: model, subject, path, bytes, sha256."""
+    """One row per checkpoint under models_dir: model, subject, path, bytes, sha256.
+
+    The PPO resume state is a working file, not a published checkpoint: left out.
+    """
+    from analysis.ppo.resume import RESUME_NAME
+
     models_dir = Path(models_dir)
     rows = []
     for path in sorted(list(models_dir.rglob("*.pt")) + list(models_dir.rglob("*.ckpt"))):
+        if path.name == RESUME_NAME:
+            continue
         rel = path.relative_to(models_dir)
         subject = next((p for p in rel.parts if p.startswith("sub-")), "")
         rows.append({"model": rel.parts[0], "subject": subject, "path": str(rel),

@@ -44,6 +44,8 @@ Large files go to `work/` (gitignored); only small tables go to `output_data/`, 
 
 Every step skips when its output exists, so a repeated `invoke run` costs nothing, and **a step you just edited is still skipped**. To redo one step, run its `clean-{name}` task; `invoke run --force` cleans everything first.
 
+PPO training also resumes. With each checkpoint (every `save_interval` episodes) and at its end, it saves the run's whole state to `work/models/ppo/ppo_resume.pt`: model, optimizer, emulators, reward bookkeeping and random states. Running the same command again continues a stopped run from there; a run stopped before its first checkpoint starts over. On CPU, a resumed run is the same training, bit for bit, as one that never stopped (`tests/test_train_ppo.py`); on a GPU, runs already differ from job to job. `run-train-ppo` skips once the state has reached `max_episode`; a larger `max_episode` extends a finished run, and any other config change is refused.
+
 ### On Narval
 
 Tasks run the code directly, so they run on any machine. On Narval (Digital Research Alliance of Canada), PPO runs as one Slurm job, [`slurm/train_ppo.sbatch`](slurm/train_ppo.sbatch), on one A100 (24 cores: 20 emulator processes and the trainer; each episode is timed into `work/models/ppo/timing_log.csv`, with its agent steps, emulator frames and resets, and `env_log.csv` gives the same per environment), or on a CPU node without a GPU with [`slurm/train_ppo_cpu.sbatch`](slurm/train_ppo_cpu.sbatch) (`PPO_DEVICE=cpu`, 24 cores). Everything lives under `$SCRATCH/brittle-brain-encoding/` and can be rebuilt: scratch is not backed up and is purged after 60 days.
@@ -74,7 +76,7 @@ BBE_RUN_DIR=$BBE_ROOT/runs/profile-cpu PPO_OVERRIDE='max_episode=30;save_interva
     sbatch --output=$BBE_ROOT/logs/%x-%j.out slurm/train_ppo_cpu.sbatch
 ```
 
-The run's `work/` and `output_data/` go to `$BBE_RUN_DIR` (`INVOKE_WORK_DIR`, `INVOKE_OUTPUT_DATA_DIR`), with the job's `pip freeze` and, on a GPU, a GPU-use log (`nvidia-smi`, every 10 s). Training lines are timestamped, to time the episodes; `seff <jobid>` and `sacct -j <jobid>` give the rest. The script asks for one hour, Narval's minimum job length: give a longer run more with `sbatch --time`.
+The run's `work/` and `output_data/` go to `$BBE_RUN_DIR` (`INVOKE_WORK_DIR`, `INVOKE_OUTPUT_DATA_DIR`), with the job's `pip freeze` and, on a GPU, a GPU-use log (`nvidia-smi`, every 10 s). Training lines are timestamped, to time the episodes; `seff <jobid>` and `sacct -j <jobid>` give the rest. The script asks for one hour, Narval's minimum job length: give a longer run more with `sbatch --time` (a full run, about 12 h: `sbatch --time=16:00:00`). A job stopped by its time limit or by `scancel` continues from its last checkpoint when the same `sbatch` command is submitted again, with the same `BBE_RUN_DIR`; nothing resubmits it by itself.
 
 ## Tasks
 
@@ -91,7 +93,7 @@ The run's `work/` and `output_data/` go to `$BBE_RUN_DIR` (`INVOKE_WORK_DIR`, `I
 | `run-inputs` | Build each subject's model inputs from the videos and events |
 | `run-split` | Split each subject's repetitions into training / validation / test |
 | `run-spawns` | Write the PPO spawn sequences |
-| `run-train-ppo` | Train the PPO agent |
+| `run-train-ppo` | Train the PPO agent; a stopped run resumes |
 | `run-train-imitation` | Train each subject's Imitation model |
 | `run-train-resnet` | Train each subject's ResNet proxy model |
 | `run-untrained` | Make the Untrained model |

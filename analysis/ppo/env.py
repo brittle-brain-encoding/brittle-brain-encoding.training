@@ -251,6 +251,41 @@ class CustomWrapper:
         self.frame_stack.extend([self.spawn_grays[0]] * n_stack)
         self.frame_stack.extend(self.spawn_grays[max(1, n_actions + 1 - n_stack):n_actions + 1])
 
+    def get_state(self):
+        """Everything the next steps and resets depend on (added: exact resume).
+
+        Reads only: it draws nothing from `rng` and runs no emulator frame.
+        """
+        return {
+            "em": self.env.em.get_state(),
+            "frame_stack": np.array(self.frame_stack),
+            "curr_score": self.curr_score,
+            "curr_lives": self.curr_lives,
+            "last_x": self.last_x,
+            "last_time": self.last_time,
+            "las_time": getattr(self, "las_time", None),  # QUIRK attribute, see `step`
+            "rng": self.rng.bit_generator.state,
+        }
+
+    def set_state(self, state):
+        """Continue from a `get_state` of the same level (added: exact resume)."""
+        if self.snapshot_every is not None and self.spawn_states is None:
+            # Draws nothing: later resets find the snapshots an uninterrupted run has.
+            self._record_spawn()
+        self.env.reset()
+        self.env.em.set_state(state["em"])
+        self.env.data.update_ram()  # as in `_restore`: the next frame reads this RAM
+        self.frame_stack.clear()
+        self.frame_stack.extend(state["frame_stack"])
+        self.curr_score = state["curr_score"]
+        self.curr_lives = state["curr_lives"]
+        self.last_x = state["last_x"]
+        self.last_time = state["last_time"]
+        if state["las_time"] is not None:
+            self.las_time = state["las_time"]
+        self.rng.bit_generator.state = state["rng"]
+        self._zero_stats()
+
 
 class MultipleEnvironments:
     """Class to spawn multiple environments in parrallel."""
@@ -295,7 +330,9 @@ class MultipleEnvironments:
         env = create_train_env(*self.env_args[index])
         # Added (profiling the rollouts): `busy_s` is the worker's own time serving
         # "step" and "reset", from the request received to the reply sent; "stats"
-        # replies with it and the wrapper's counters, then zeroes them.
+        # replies with it and the wrapper's counters, then zeroes them. "get_state"
+        # and "set_state" (added: exact resume) carry the wrapper's state, the
+        # payload of "set_state" in place of an action.
         busy_s = 0.0
         while True:
             request, action = self.env_conns[index].recv()
@@ -307,6 +344,13 @@ class MultipleEnvironments:
             elif request == "stats":
                 self.env_conns[index].send({**env.pop_stats(), "busy_s": busy_s})
                 busy_s = 0.0
+                continue
+            elif request == "get_state":  # added (exact resume), outside `busy_s`
+                self.env_conns[index].send(env.get_state())
+                continue
+            elif request == "set_state":
+                env.set_state(action)
+                self.env_conns[index].send(None)
                 continue
             else:
                 raise NotImplementedError

@@ -30,6 +30,16 @@ over environments: `steps`, `emulator_frames` (step and reset frames), `resets`,
 of `reset_s`). The first resets, before episode 0, are not counted. If `env_wait_s`
 is much larger than `env_busy_mean_s`, the workers spend the wait on each other; if
 `env_reset_sum_s` is close to `env_wait_s`, resets take it.
+
+Exact resume (added): with each weights checkpoint, and after the final weights, the
+run's whole state is written to `out_dir/ppo_resume.pt` (one file, overwritten;
+contents in analysis/ppo/resume.py). Writing it draws from no random stream. When
+that file is there, `train` continues from it instead of starting fresh: same
+model, optimizer, emulators, reward bookkeeping and random states, each log cut back
+to its saved length and appended to, so a stopped run that is resumed is the same
+training as one that never stopped. Every config key but `max_episode` must match
+the saved one: a finished run can be extended, not changed. A run stopped before
+its first save starts over.
 """
 
 import csv
@@ -44,6 +54,17 @@ from torch.distributions import Categorical
 
 from analysis.models import PPO
 from analysis.ppo.env import MultipleEnvironments
+from analysis.ppo.resume import RESUME_NAME, cut_log, load_resume, restore, save_resume
+
+ENV_LOG_FIELDS = ["steps", "step_frames", "resets", "reset_frames", "busy_s", "reset_s"]
+LOG_FIELDS = {
+    "loss_log.csv": ["episode", "epoch", "batch", "actor_loss", "critic_loss",
+                     "entropy_loss", "total_loss"],
+    "timing_log.csv": ["episode", "rollout_s", "policy_s", "env_wait_s", "update_s",
+                       "steps", "emulator_frames", "resets", "reset_frames",
+                       "env_busy_mean_s", "env_reset_sum_s"],
+    "env_log.csv": ["episode", "level", *ENV_LOG_FIELDS],
+}
 
 
 def train(cfg, spawns_path, int_path, out_dir, levels=None):
@@ -57,33 +78,6 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
         torch.manual_seed(cfg.seed)
     out_dir = Path(out_dir)
     (out_dir / "checkpoints").mkdir(parents=True, exist_ok=True)
-    loss_log_file = open(out_dir / "loss_log.csv", "w", newline="")
-    loss_log_writer = csv.DictWriter(
-        loss_log_file,
-        fieldnames=[
-            "episode",
-            "epoch",
-            "batch",
-            "actor_loss",
-            "critic_loss",
-            "entropy_loss",
-            "total_loss",
-        ],
-    )
-    loss_log_writer.writeheader()
-    timing_log_file = open(out_dir / "timing_log.csv", "w", newline="")
-    timing_log_writer = csv.DictWriter(
-        timing_log_file,
-        fieldnames=["episode", "rollout_s", "policy_s", "env_wait_s", "update_s",
-                    "steps", "emulator_frames", "resets", "reset_frames",
-                    "env_busy_mean_s", "env_reset_sum_s"],
-    )
-    timing_log_writer.writeheader()
-    env_log_fields = ["steps", "step_frames", "resets", "reset_frames", "busy_s", "reset_s"]
-    env_log_file = open(out_dir / "env_log.csv", "w", newline="")
-    env_log_writer = csv.DictWriter(env_log_file,
-                                    fieldnames=["episode", "level", *env_log_fields])
-    env_log_writer.writeheader()
     player_actions_h5 = h5py.File(spawns_path, "r")
     player_actions_dict = {
         lvl: player_actions_h5[lvl][:]
@@ -93,14 +87,29 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
     if len(player_actions_dict) != cfg.num_processes:
         raise ValueError(f"num_processes={cfg.num_processes} but "
                          f"{len(player_actions_dict)} levels: one process per level.")
+    resume_path = out_dir / RESUME_NAME
+    resume = None
+    if resume_path.is_file():  # checked before any log is touched
+        resume = load_resume(resume_path, cfg, list(player_actions_dict), device)
+    logs = _open_logs(out_dir, resume and resume["log_offsets"])
+    log_files = {name: log_file for name, (log_file, _) in logs.items()}
+    loss_log_writer = logs["loss_log.csv"][1]
+    timing_log_file, timing_log_writer = logs["timing_log.csv"]
+    env_log_file, env_log_writer = logs["env_log.csv"]
     envs = MultipleEnvironments(player_actions_dict, Path(int_path).resolve())
     model = PPO(**cfg.model.params).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=cfg.lr)
-    [agent_conn.send(("reset", None)) for agent_conn in envs.agent_conns]
-    curr_states = [agent_conn.recv() for agent_conn in envs.agent_conns]
-    curr_states = torch.from_numpy(np.stack(curr_states, 0)).to(device)
+    if resume is None:
+        [agent_conn.send(("reset", None)) for agent_conn in envs.agent_conns]
+        curr_states = [agent_conn.recv() for agent_conn in envs.agent_conns]
+        curr_states = torch.from_numpy(np.stack(curr_states, 0)).to(device)
+        first_episode = 0
+    else:
+        curr_states = restore(resume, model, optimizer, envs, device)
+        first_episode = resume["episode"]
+        print(f"Resuming at episode {first_episode}")
     env_stats(envs)  # drop the first resets: episode 0 counts only its own
-    for curr_episode in range(cfg.max_episode):
+    for curr_episode in range(first_episode, cfg.max_episode):
         # Checkpointing
         if curr_episode % cfg.save_interval == 0 and curr_episode > 0:
             torch.save(
@@ -108,6 +117,8 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
                 out_dir / f"checkpoints/ppo_mario_ep-{curr_episode}.pt",
             )
             torch.save(model.state_dict(), out_dir / "ppo_mario.pt")
+            save_resume(resume_path, curr_episode, model, optimizer, curr_states, envs,
+                        player_actions_dict, cfg, log_files, device)
         old_log_policies = []
         actions = []
         values = []
@@ -220,7 +231,7 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
         stats = env_stats(envs)
         for level, row in zip(player_actions_dict, stats):
             env_log_writer.writerow({"episode": curr_episode, "level": level,
-                                     **{k: row[k] for k in env_log_fields}})
+                                     **{k: row[k] for k in ENV_LOG_FIELDS}})
         env_log_file.flush()
         timing_log_writer.writerow(
             {
@@ -246,10 +257,29 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
         out_dir / f"checkpoints/ppo_mario_ep-{cfg.max_episode}.pt",
     )
     torch.save(model.state_dict(), out_dir / "ppo_mario.pt")
+    save_resume(resume_path, cfg.max_episode, model, optimizer, curr_states, envs,
+                player_actions_dict, cfg, log_files, device)
     envs.close()
-    loss_log_file.close()
-    timing_log_file.close()
-    env_log_file.close()
+    for log_file in log_files.values():
+        log_file.close()
+
+
+def _open_logs(out_dir, offsets=None):
+    """One (file, writer) per log of LOG_FIELDS. Fresh: written from the header on.
+    Resumed (`offsets`, from the state): cut back to the saved length, appended to."""
+    logs = {}
+    for name, fields in LOG_FIELDS.items():
+        path = out_dir / name
+        if offsets is None:
+            log_file = open(path, "w", newline="")
+        else:
+            cut_log(path, offsets[name])
+            log_file = open(path, "a", newline="")
+        writer = csv.DictWriter(log_file, fieldnames=fields)
+        if offsets is None:
+            writer.writeheader()
+        logs[name] = (log_file, writer)
+    return logs
 
 
 def env_stats(envs):

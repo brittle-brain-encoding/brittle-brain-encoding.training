@@ -21,6 +21,9 @@
 # 24 cores: the 20 emulator processes plus the trainer. Each episode's time split
 # (rollout, policy, emulator wait, update) goes to work/models/ppo/timing_log.csv,
 # with its steps, emulator frames and resets; env_log.csv has them per environment.
+# A stopped job (time limit, scancel) continues from its last checkpoint when the
+# same command is submitted again with the same BBE_RUN_DIR (README, "On Narval");
+# a full run: sbatch --time=16:00:00.
 #SBATCH --job-name=bbe-ppo
 #SBATCH --gpus=a100:1
 #SBATCH --cpus-per-task=24
