@@ -4,6 +4,7 @@
 These tests rebuild ppo_study's raw stack beside it and check that ppo_study's
 `preprocess_frames` (analysis/ppo/preprocess.py, unchanged) gives equal arrays. The
 profiling counters (`CustomWrapper.pop_stats`) count what was run, and change nothing.
+Resets from snapshots (issue #2) give what a replay gives, frame for frame.
 """
 
 from collections import deque
@@ -12,7 +13,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from analysis.ppo.env import CustomWrapper, gray_frame, preprocess_frames, stack_gray_frames
+from analysis.ppo.env import (
+    SNAPSHOT_EVERY,
+    CustomWrapper,
+    gray_frame,
+    preprocess_frames,
+    stack_gray_frames,
+)
 from analysis.ppo.preprocess import preprocess_frames as ppo_study_preprocess_frames
 
 STIMULI = Path(__file__).resolve().parent.parent / "source_data" / "mario.stimuli"
@@ -161,3 +168,68 @@ def test_counters_on_a_replay_leave_observations_unchanged():
         assert stats["step_frames"] + stats["reset_frames"] == recorder.frames
     finally:
         emulator.close()
+
+
+class _RawLog:
+    """Passes calls to the emulator and logs stable-retro's own reward and end flags,
+    which the scenario reads as changes from the previous frame's RAM."""
+
+    def __init__(self, env):
+        self.env = env
+        self.em, self.data = env.em, env.data
+        self.log = []
+
+    def reset(self):
+        return self.env.reset()
+
+    def step(self, action):
+        out = self.env.step(action)
+        self.log.append(out[1:4])
+        return out
+
+
+@pytest.mark.parametrize("snapshot_every", [SNAPSHOT_EVERY, 1])
+def test_snapshot_resets_match_replayed_resets(snapshot_every):
+    """With `snapshot_every=1`, every reset lands on a snapshot and replays no press,
+    so the reset's own `update_ram` is all that sets the RAM the next frame reads."""
+    if not (STIMULI / "SuperMarioBros-Nes" / "rom.nes").is_file():
+        pytest.skip("needs fetched data: run `invoke fetch-stimuli` first")
+    import retro
+
+    retro.data.Integrations.add_custom_path(str(STIMULI.resolve()))
+    emulator = retro.make("SuperMarioBros-Nes", inttype=retro.data.Integrations.CUSTOM_ONLY,
+                          state="Level1-1", render_mode=None)
+    # random B and A, always RIGHT, never START, SELECT or LEFT: Mario runs and the
+    # screen scrolls, so the scenario's reward (a change in scroll) checks the RAM a
+    # restored reset leaves for its first frame (Level1-1 scrolls from frame 162 on)
+    spawn_presses = np.random.default_rng(0).integers(0, 2, size=(400, 9)).astype(bool)
+    spawn_presses[:, [2, 3, 6]] = False
+    spawn_presses[:, 7] = True
+
+    def play(snapshot_every):
+        raw = _RawLog(emulator)
+        env = CustomWrapper(raw, spawn_presses, snapshot_every=snapshot_every)
+        actions = np.random.default_rng(1)
+        out = []
+        for step in range(400):
+            if step % 50 == 0:
+                obs, rest = env.reset(), None  # replays up to 319 spawn presses
+            else:
+                first = len(raw.log)
+                obs, *rest = env.step(int(actions.integers(12)))
+                rest.append(raw.log[first])  # the step's first frame, read against the reset's
+            out.append((np.array(obs), rest, emulator.get_ram().copy()))
+        return out, env.pop_stats()
+
+    try:
+        replayed, replayed_stats = play(None)
+        restored, restored_stats = play(snapshot_every)
+    finally:
+        emulator.close()
+    for (obs_a, rest_a, ram_a), (obs_b, rest_b, ram_b) in zip(replayed, restored):
+        assert np.array_equal(obs_a, obs_b)
+        assert rest_a == rest_b
+        assert np.array_equal(ram_a, ram_b)
+    assert replayed_stats["resets"] == restored_stats["resets"] == 8
+    assert restored_stats["reset_frames"] < replayed_stats["reset_frames"]
+    assert any(rest and rest[-1][0] > 0 for _, rest, _ in restored)  # it scrolled

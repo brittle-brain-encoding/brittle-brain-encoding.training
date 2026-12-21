@@ -9,6 +9,10 @@ import torch.multiprocessing as mp
 
 from analysis.ppo.emulation import add_unused_buttons
 
+# Added (issue #2): a reset restores the emulator state saved every this many presses
+# of the spawn sequence, then replays at most this many minus one.
+SNAPSHOT_EVERY = 16
+
 
 def complex_movement_to_button_presses(action):
     """Convert an action in COMPLEX_MOVEMENT moveset to a binary vector of button presses."""
@@ -77,6 +81,7 @@ def create_train_env(level, int_path, player_actions):
     subprocess through `retrowrapper`, which pickled every frame back through a queue;
     `MultipleEnvironments` now calls this inside each worker instead, so the worker
     is the emulator's only process. Same emulator, wrapper and random streams.
+    Resets restore snapshots of the spawn sequence (issue #2, `CustomWrapper`).
     """
     world = level[1]
     stage = level[3]
@@ -87,14 +92,25 @@ def create_train_env(level, int_path, player_actions):
         state=f"Level{world}-{stage}",
         render_mode=None,
     )
-    env = CustomWrapper(env, player_actions)
+    env = CustomWrapper(env, player_actions, snapshot_every=SNAPSHOT_EVERY)
     return env
 
 
 class CustomWrapper:
-    """Wrapper around the retro environment to preprocess frames and compute reward."""
+    """Wrapper around the retro environment to preprocess frames and compute reward.
 
-    def __init__(self, env, player_actions, n_frame=4, downsample=4, seed=2024):
+    A reset replays the first `n_actions` presses of a human spawn sequence, `n_actions`
+    drawn from `rng`. With `snapshot_every` (added, issue #2), the first reset replays
+    the longest sequence a reset can draw once, keeping the emulator state
+    (`em.get_state`) every `snapshot_every` presses and the gray frame of every press.
+    Each reset then restores the last state at or before `n_actions` and replays only
+    the remaining presses; its frame stack is taken from the kept gray frames. Same
+    draws from `rng`, same emulator states, same observations (tests/test_env.py).
+    Without it (the default, and stand-in emulators in tests), every press is replayed.
+    """
+
+    def __init__(self, env, player_actions, n_frame=4, downsample=4, seed=2024,
+                 snapshot_every=None):
         self.env = env
         self.n_frame = n_frame
         self.player_actions = player_actions
@@ -108,6 +124,9 @@ class CustomWrapper:
         self.last_x = 0
         self.last_time = None
         self.rng = np.random.default_rng(seed=seed)
+        self.snapshot_every = snapshot_every
+        self.spawn_states = None  # emulator state after each `snapshot_every` presses
+        self.spawn_grays = None  # gray frame after env.reset, then after each press
         self._zero_stats()
 
     def _zero_stats(self):
@@ -116,7 +135,7 @@ class CustomWrapper:
         self.steps = 0  # calls to `step`
         self.step_frames = 0  # emulator frames run by `step`
         self.resets = 0  # calls to `reset`, including those made by `step`
-        self.reset_frames = 0  # spawn presses replayed by `reset`
+        self.reset_frames = 0  # spawn presses run by the emulator in `reset`
         self.reset_s = 0.0  # time spent in `reset`
 
     def pop_stats(self):
@@ -181,6 +200,17 @@ class CustomWrapper:
         self.curr_score = 0
         self.last_x = 0
         self.last_time = None
+        if self.snapshot_every is None:
+            self._replay(n_actions)
+        else:
+            self._restore(n_actions)
+        obs = stack_gray_frames(self.frame_stack, self.n_frame, self.downsample)
+        self.resets += 1
+        self.reset_s += time.perf_counter() - start
+        return obs
+
+    def _replay(self, n_actions):
+        """ppo_study's reset: replay the first `n_actions` spawn presses."""
         obs, _ = self.env.reset()
         gray = gray_frame(obs)
         for _ in range(self.n_frame * self.downsample):
@@ -188,11 +218,38 @@ class CustomWrapper:
         for i in range(n_actions):
             obs, rew, term, trunc, info = self.env.step(self.player_actions[i])
             self.frame_stack.append(gray_frame(obs))
-        obs = stack_gray_frames(self.frame_stack, self.n_frame, self.downsample)
-        self.resets += 1
         self.reset_frames += int(n_actions)
-        self.reset_s += time.perf_counter() - start
-        return obs
+
+    def _record_spawn(self):
+        """Replay the longest spawn sequence a reset can draw, keeping its snapshots."""
+        n_max = int(0.8 * len(self.player_actions)) - 1
+        obs, _ = self.env.reset()
+        self.spawn_states = [self.env.em.get_state()]
+        self.spawn_grays = [gray_frame(obs)]
+        for i in range(n_max):
+            obs, *_ = self.env.step(self.player_actions[i])
+            self.spawn_grays.append(gray_frame(obs))
+            if (i + 1) % self.snapshot_every == 0:
+                self.spawn_states.append(self.env.em.get_state())
+        self.reset_frames += n_max
+
+    def _restore(self, n_actions):
+        """The state `_replay(n_actions)` reaches: the last snapshot, then the rest."""
+        if self.spawn_states is None:
+            self._record_spawn()
+        self.env.reset()
+        k = int(n_actions) // self.snapshot_every
+        if k > 0:
+            self.env.em.set_state(self.spawn_states[k])
+            # The scenario's "stage" end condition is a change from the RAM read at
+            # the previous frame: read this state, as the replay's last frame did.
+            self.env.data.update_ram()
+        for i in range(k * self.snapshot_every, n_actions):
+            self.env.step(self.player_actions[i])
+        self.reset_frames += int(n_actions) - k * self.snapshot_every
+        n_stack = self.n_frame * self.downsample
+        self.frame_stack.extend([self.spawn_grays[0]] * n_stack)
+        self.frame_stack.extend(self.spawn_grays[max(1, n_actions + 1 - n_stack):n_actions + 1])
 
 
 class MultipleEnvironments:
