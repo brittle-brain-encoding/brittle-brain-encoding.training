@@ -26,10 +26,10 @@ resets: since issue #2, only those after the restored snapshot, `CustomWrapper` 
 analysis/ppo/env.py), `busy_s` (the worker's own time serving the trainer's
 requests) and `reset_s` (its part spent in resets). `timing_log.csv` adds their sums
 over environments: `steps`, `emulator_frames` (step and reset frames), `resets`,
-`reset_frames`, and `env_busy_mean_s` (mean of `busy_s`) and `env_reset_sum_s` (sum of `reset_s`). The
-first resets, before episode 0, are not counted. If `env_wait_s` is much larger than
-`env_busy_mean_s`, the workers spend the wait on each other; if `env_reset_sum_s` is
-close to `env_wait_s`, resets take it.
+`reset_frames`, and `env_busy_mean_s` (mean of `busy_s`) and `env_reset_sum_s` (sum
+of `reset_s`). The first resets, before episode 0, are not counted. If `env_wait_s`
+is much larger than `env_busy_mean_s`, the workers spend the wait on each other; if
+`env_reset_sum_s` is close to `env_wait_s`, resets take it.
 """
 
 import csv
