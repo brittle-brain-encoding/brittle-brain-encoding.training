@@ -132,9 +132,12 @@ def train(cfg, spawns_path, int_path, out_dir, levels=None):
             action_cpu = action.cpu()
             sent_at = time.perf_counter()
             policy_s += sent_at - step_start
+            # Changed (issue #2): each action goes as a Python int, not as a 0-dim
+            # tensor, which torch.multiprocessing moves to shared memory at every send.
+            # Same values.
             [
                 agent_conn.send(("step", act))
-                for agent_conn, act in zip(envs.agent_conns, action_cpu)
+                for agent_conn, act in zip(envs.agent_conns, action_cpu.tolist())
             ]
 
             state, reward, done, info = zip(
